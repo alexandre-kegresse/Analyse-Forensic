@@ -115,3 +115,63 @@ Constat : on ne peut pas dire précisément quelles données ont été volées. 
 | Identifiant | `30168213-3be0-a751-81a0-cf3b228c8654` | Identifiant de la victime chez l'attaquant |
 
 ![IOC](captures/job02-ioc.png)
+
+---
+
+## Job 03 — Dump RAM `memdump.mem` (Windows infecté par un trojan)
+
+**Outil : Volatility 3** (2.28)
+- Pourquoi : c'est l'outil de référence pour analyser un dump RAM. Il est gratuit, s'installe avec `pip` et reconnaît Windows tout seul (il télécharge les symboles chez Microsoft).
+- Plugins utilisés : `windows.info` (système et heure), `windows.pstree` (qui a lancé quoi), `windows.netscan` (connexions), `windows.cmdline`, `windows.envars` (nom du poste, compte), `windows.registry.printkey` (clé Run), `windows.malfind` (code injecté).
+- Limite : Volatility ne donne pas l'adresse MAC. J'ai écrit un petit script Python (`scripts/trouver_mac.py`) qui cherche dans la RAM des morceaux de trames réseau contenant l'IP de la victime. Je l'ai d'abord testé sur les pcap des Jobs 01 et 02 : il retrouve bien les bonnes MAC.
+
+Empreinte du fichier : `SHA256 e35a660421752b58989ee575566ff42a7c16ed3c9869a69dbce0bc23405d3a7c`
+Dump pris le 31/07/2019 à 13:45:40 UTC. Windows 7 SP1 32 bits.
+
+### Résumé analytique
+
+- **Quand** : le 31/07/2019 à 12:45 UTC.
+- **Qui** : le poste `JOHNOC-PC`, compte `johnoc`.
+- **Quoi** : un document Word piégé installe une porte dérobée **Metasploit (Meterpreter)**, qui donne à l'attaquant le contrôle à distance du poste.
+  1. 12:45:34 : `johnoc` ouvre `C:\Users\johnoc\Downloads\invoice\invoice.docm` (document Word avec macro).
+  2. 12:45:47 : Word lance `rad5163B.tmp.exe` depuis le dossier Temp. Word ne devrait jamais lancer un .exe : c'est la macro qui l'a fait.
+  3. Ce programme ouvre une connexion vers `172.16.169.164` sur le port `4444`.
+  4. 12:51 à 12:52 : l'attaquant explore la machine. Le trojan lance `cmd`, `netstat`, `net`, `systeminfo` et `reg`.
+  5. 12:53:57 : **persistance**. Une valeur `YPDKhVAXzZSU` est ajoutée dans la clé `Run` de `johnoc` et pointe vers `krtYMkVgyjNdd.vbs` : le malware se relance à chaque ouverture de session. Ce script lance `rfhyMVOQxfc.exe`, qui se reconnecte au même serveur.
+  6. 13:38 à 13:40 : 9 commandes `whoami`. L'attaquant vérifie avec quel compte il a la main.
+
+Pourquoi Meterpreter : `malfind` trouve, dans les 2 processus suspects, des zones mémoire à la fois inscriptibles et exécutables. Elles commencent par `fc e8 82 00 00 00 60 89 e5…`, le début connu du shellcode Metasploit. D'autres zones commencent par `MZ` suivi de `e8 00 00 00 00 5b 52 45 55`, le chargeur de la DLL Meterpreter injectée en mémoire. On retrouve aussi le port 4444 (port par défaut de Metasploit) et des noms de fichiers au hasard.
+
+Dommages constatés : contrôle à distance du poste, reconnaissance du système et du réseau, modification du registre (persistance). Je ne vois pas de vol de fichier précis dans la RAM. Les commandes `cmd` sont terminées, donc leur contenu n'est plus visible.
+
+À noter : `FTK Imager.exe` (lancé à 12:46) n'est pas malveillant. C'est l'outil qui a servi à faire ce dump.
+
+![Chaîne des processus](captures/job03-processus.png)
+
+![Code injecté (malfind)](captures/job03-malfind.png)
+
+### Détails de la victime
+
+| Élément | Valeur | Où je l'ai trouvé |
+|---|---|---|
+| Nom d'hôte | `JOHNOC-PC` | `windows.envars` (COMPUTERNAME) |
+| Adresse IP | `172.16.169.167` | `windows.netscan` |
+| Adresse MAC | `00:0c:29:fd:e6:c5` (carte réseau VMware) | `scripts/trouver_mac.py` |
+| Compte Windows | `johnoc` | `windows.envars` (USERNAME) |
+
+![Victime](captures/job03-victime.png)
+
+### Indicateurs de compromission (IOC)
+
+| Type | Valeur | Rôle |
+|---|---|---|
+| IP:port | `172.16.169.164:4444` (TCP) | Serveur Metasploit de l'attaquant. C'est une IP interne : l'attaquant est sur le même réseau |
+| Fichier | `C:\Users\johnoc\Downloads\invoice\invoice.docm` | Document piégé (point d'entrée) |
+| Fichier | `C:\Users\johnoc\AppData\Local\Temp\rad5163B.tmp.exe` | Trojan lancé par Word |
+| Fichier | `C:\Users\johnoc\AppData\Local\Temp\krtYMkVgyjNdd.vbs` | Script de persistance |
+| Fichier | `…\Temp\rad41020.tmp\rfhyMVOQxfc.exe` et `bVwHCYX.exe` | Nouvelles copies du trojan (connectées au port 4444) |
+| Registre | `HKCU\Software\Microsoft\Windows\CurrentVersion\Run` → `YPDKhVAXzZSU` | Relance au démarrage de session |
+
+Domaines et URL : aucun trouvé avec ces plugins. Tout passe par l'IP interne de l'attaquant.
+
+![IOC](captures/job03-ioc.png)
