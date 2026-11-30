@@ -1,0 +1,7 @@
+# Preuves (pcap, dump RAM) : trop lourdes et contiennent des traces de malwares
+preuves/
+*.pcap
+*.pcapng
+*.mem
+*.raw
+*.vmem
